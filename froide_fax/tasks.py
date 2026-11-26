@@ -1,6 +1,5 @@
 from django.conf import settings
 from django.utils import translation
-
 from froide.celery import app as celery_app
 from froide.foirequest.models import FoiMessage
 
@@ -56,14 +55,13 @@ def send_test_fax():
     from_ = settings.TELNYX_FROM_NUMBER
     media_url = settings.faxtest_pdf_url
     connection_id = settings.faxtest_app_id or settings.TELNYX_APP_ID
-    authorization = f"Bearer {settings.TELNYX_API_KEY}"
 
     api_answer = send_fax_telnyx(
         to=to,
         from_=from_,
         media_url=media_url,
         connection_id=connection_id,
-        authorization=authorization,
+        api_key=settings.TELNYX_API_KEY,
     )
 
     assert api_answer.status_code == 202

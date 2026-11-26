@@ -65,7 +65,7 @@ def send_fax_telnyx(
     from_,
     media_url,
     connection_id,
-    authorization="",
+    api_key,
     quality="high",
 ) -> str:
     """this sends a single message through the telnyx fax gateway
@@ -80,7 +80,7 @@ def send_fax_telnyx(
     }
 
     headers = {
-        "Authorization": authorization,
+        "Authorization": f"Bearer {settings.TELNYX_API_KEY}",
     }
 
     response = requests.post(
@@ -102,7 +102,7 @@ def send_fax(fax_number, media_url):
         from_=settings.TELNYX_FROM_NUMBER,
         media_url=media_url,
         connection_id=settings.TELNYX_APP_ID,
-        authorization=f"Bearer {settings.TELNYX_API_KEY}",
+        api_key=settings.TELNYX_API_KEY,
     )
 
 
