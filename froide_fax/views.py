@@ -12,27 +12,24 @@ from django.http import (
     StreamingHttpResponse,
 )
 from django.shortcuts import get_object_or_404, redirect
-from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 from django.views.generic import FormView
 from froide.foirequest.auth import can_write_foirequest
-from froide.foirequest.models import DeliveryStatus, FoiAttachment, FoiMessage
+from froide.foirequest.models import FoiAttachment, FoiMessage
 from froide.helper.utils import get_redirect_url
-from froide.problem.models import ProblemReport
 from nacl.encoding import Base64Encoder
 from nacl.exceptions import BadSignatureError
 from nacl.signing import VerifyKey
 
-from froide_fax.fax import convert_to_fax_bytes
+from froide_fax.fax import convert_to_fax_bytes, update_faxmessage
 
 from .forms import SignatureForm
 from .models import FAX_PERMISSION
 from .pdf_generator import FaxReportPDFGenerator
 from .tasks import retry_fax_delivery
 from .utils import (
-    create_fax_log,
     create_fax_message,
     message_can_be_faxed,
     message_can_be_resend,
@@ -81,97 +78,23 @@ def fax_status_callback(request: HttpRequest):
 
     # get message object
     try:
-        payload_json = json.loads(request.body)
-        data = payload_json["data"]
-        fax_id = data["payload"]["fax_id"]
-        status = data["payload"]["status"]
-        occurred_at = data["occurred_at"]
-    except (KeyError, json.JSONDecodeError) as e:
-        # this key should always exist. we should never end up here
+        data = json.loads(request.body)["data"]
+        payload = data["payload"]
+        fax_id = payload["fax_id"]
+        occurred_at = datetime.fromisoformat(data["occurred_at"])
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as e:
         raise ValueError(
             f"This is not a valid API response body: {request.body}"
         ) from e
 
-    if not fax_id:
-        raise ValueError(f"This is not a valid API response body: {request.body}")
-
     try:
-        fax_message: FoiMessage = FoiMessage.objects.get(email_message_id=fax_id)
+        fax_message = FoiMessage.objects.get(email_message_id=fax_id)
     except FoiMessage.DoesNotExist:
         raise ValueError(f"Could not find FOI message with id {fax_id}")
 
-    if status == "failed":
-        status = DeliveryStatus.Delivery.STATUS_FAILED
-    elif status in ("queued", "media.processed", "sending"):
-        status = DeliveryStatus.Delivery.STATUS_SENDING
-    elif status == "delivered":
-        status = DeliveryStatus.Delivery.STATUS_SENT
-    else:
-        # again: we should not end up here. according to telnyx-docu those
-        # are all possible stati
-        raise ValueError(f"This is not a valid status response: {status}")
+    result = update_faxmessage(fax_message, occurred_at, payload)
 
-    # only try and update if the timestamp in request is more recent than
-    # the one in the database
-    try:
-        dt = datetime.fromisoformat(occurred_at)
-
-        if fax_message.deliverystatus.last_update > dt:
-            return HttpResponse(status=409)
-    except KeyError:
-        raise ValueError(f"This is not a valid status response: {status}")
-
-    ds, _created = DeliveryStatus.objects.update_or_create(
-        message=fax_message,
-        defaults={
-            "status": status,
-            "last_update": timezone.now(),
-        },
-    )
-
-    # Create machine-readable log
-    fax_log_data = {
-        "from_": data["payload"]["from"],
-        "to": data["payload"]["to"],
-        "sid": data["payload"]["fax_id"],
-        "status": data["payload"]["status"],
-        "num_pages": data["payload"].get("page_count", 0),
-        "duration": data["payload"].get("call_duration_secs", 0),
-        "failure_reason": data["payload"].get("failure_reason"),
-        "date_created": data["occurred_at"],
-    }
-    ds.log = create_fax_log(ds.log, fax_log_data)
-    ds.save()
-
-    if status == DeliveryStatus.Delivery.STATUS_SENT:
-        fax_message.timestamp = ds.last_update
-        fax_message.save()
-        ProblemReport.objects.find_and_resolve(
-            message=fax_message, kind=ProblemReport.PROBLEM.BOUNCE_PUBLICBODY
-        )
-
-    failed = False
-    if status == DeliveryStatus.Delivery.STATUS_FAILED:
-        if ds.retry_count >= 3:
-            failed = True
-        else:
-            # Retry fax delivery in 15 minutes
-            retry_fax_delivery.apply_async(
-                (fax_message.pk,),
-                {},
-                # resend in intervals of 0.25, 1, 2 and 4 hours
-                countdown=15 * 60 * 4**ds.retry_count,
-            )
-
-    if failed:
-        ProblemReport.objects.report(
-            message=fax_message,
-            kind=ProblemReport.PROBLEM.BOUNCE_PUBLICBODY,
-            description=ds.log,
-            auto_submitted=True,
-        )
-
-    return HttpResponse(status=200)
+    return HttpResponse(status=200 if result else 409)
 
 
 class UpdateSignatureView(LoginRequiredMixin, FormView):

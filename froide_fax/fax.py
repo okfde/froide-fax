@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 
 import requests
 from django import forms
@@ -10,11 +11,20 @@ from froide.foirequest.message_handlers import MessageHandler
 from froide.foirequest.models import DeliveryStatus, FoiAttachment, FoiMessage
 from froide.foirequest.models.message import MessageKind
 from froide.helper.widgets import BootstrapCheckboxInput
+from froide.problem.models import ProblemReport
 from requests.exceptions import HTTPError, JSONDecodeError
+
+from froide_fax.tasks import retry_fax_delivery
 
 from .forms import SignatureField, save_signature_for_user
 from .pdf_generator import FaxMessagePDFGenerator
-from .utils import create_fax_message, ensure_fax_number, get_media_url, get_signature
+from .utils import (
+    create_fax_log,
+    create_fax_message,
+    ensure_fax_number,
+    get_media_url,
+    get_signature,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +90,7 @@ def send_fax_telnyx(
     }
 
     headers = {
-        "Authorization": f"Bearer {settings.TELNYX_API_KEY}",
+        "Authorization": f"Bearer {api_key}",
     }
 
     response = requests.post(
@@ -104,6 +114,82 @@ def send_fax(fax_number, media_url):
         connection_id=settings.TELNYX_APP_ID,
         api_key=settings.TELNYX_API_KEY,
     )
+
+
+def update_faxmessage(fax_message: FoiMessage, updated_at: datetime, data):
+    status = data["status"]
+
+    if status == "failed":
+        status = DeliveryStatus.Delivery.STATUS_FAILED
+    elif status in ("queued", "media.processed", "sending"):
+        status = DeliveryStatus.Delivery.STATUS_SENDING
+    elif status == "delivered":
+        status = DeliveryStatus.Delivery.STATUS_SENT
+    else:
+        # again: we should not end up here. according to telnyx-docu those
+        # are all possible stati
+        raise ValueError(f"This is not a valid status response: {status}")
+
+    # only try and update if the timestamp in request is more recent than
+    # the one in the database
+    try:
+        current_status = fax_message.deliverystatus
+    except DeliveryStatus.DoesNotExist:
+        current_status = None
+    if current_status is not None and current_status.last_update > updated_at:
+        return False
+
+    ds, _created = DeliveryStatus.objects.update_or_create(
+        message=fax_message,
+        defaults={
+            "status": status,
+            "last_update": timezone.now(),
+        },
+    )
+
+    # Create machine-readable log
+    fax_log_data = {
+        "from_": data["from"],
+        "to": data["to"],
+        "sid": data.get("id") or data.get("fax_id"),
+        "status": status,
+        "num_pages": data.get("page_count", 0),
+        "duration": data.get("call_duration_secs", 0),
+        "failure_reason": data.get("failure_reason"),
+        "date_created": updated_at,
+    }
+    ds.log = create_fax_log(ds.log, fax_log_data)
+    ds.save()
+
+    if status == DeliveryStatus.Delivery.STATUS_SENT:
+        fax_message.timestamp = ds.last_update
+        fax_message.save()
+        ProblemReport.objects.find_and_resolve(
+            message=fax_message, kind=ProblemReport.PROBLEM.BOUNCE_PUBLICBODY
+        )
+
+    failed = False
+    if status == DeliveryStatus.Delivery.STATUS_FAILED:
+        if ds.retry_count >= 3:
+            failed = True
+        else:
+            # Retry fax delivery in 15 minutes
+            retry_fax_delivery.apply_async(
+                (fax_message.pk,),
+                {},
+                # resend in intervals of 0.25, 1, 2 and 4 hours
+                countdown=15 * 60 * 4**ds.retry_count,
+            )
+
+    if failed:
+        ProblemReport.objects.report(
+            message=fax_message,
+            kind=ProblemReport.PROBLEM.BOUNCE_PUBLICBODY,
+            description=ds.log,
+            auto_submitted=True,
+        )
+
+    return True
 
 
 class FaxMessageHandler(MessageHandler):
