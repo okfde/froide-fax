@@ -3,7 +3,6 @@ import re
 from datetime import datetime, timedelta
 from datetime import timezone as tz
 from functools import partial
-from typing import List
 
 import phonenumbers
 from django.conf import settings
@@ -167,7 +166,7 @@ def message_can_be_faxed(
 
 def get_faxable_messages_from_foirequest(
     foirequest: FoiRequest, **kwargs
-) -> List[FoiMessage]:
+) -> list[FoiMessage]:
     return [m for m in foirequest.messages if message_can_be_faxed(m, **kwargs)]
 
 
@@ -225,12 +224,12 @@ def message_can_get_fax_report(message: FoiMessage) -> bool:
     )
 
 
-def create_fax_log(previous_log, data):
-    return json.dumps(data, cls=DjangoJSONEncoder)
+def create_fax_log(previous_log: str, data):
+    return json.dumps(data, cls=DjangoJSONEncoder) + "\n" + previous_log
 
 
 def parse_fax_log(deliverystatus):
-    log = deliverystatus.log
+    log = deliverystatus.log.split("\n", 1)[0]
     try:
         data = json.loads(log)
         date_fields = ("date_created", "date_updated")
