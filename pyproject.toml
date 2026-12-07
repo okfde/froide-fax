@@ -40,6 +40,15 @@ testpaths = ["froide_fax"]
 addopts = ["--reuse-db"]
 markers = ["no_delivery_mock"]
 
+[tool.ruff.lint]
+ignore = ["E501", "C901"]
+select = ["C", "E", "F", "W", "B", "I001"]
+
+[tool.djlint]
+profile = "django"
+ignore_blocks = "thumbnail"
+ignore = "T002,T003,H005,H006,H021,H023,H029,H030,H031,H043"
+
 [tool.uv.sources]
 froide = { git = "https://github.com/okfde/froide.git", rev = "main" }
 

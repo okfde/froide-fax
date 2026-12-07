@@ -1,7 +1,6 @@
 import json
 import re
-from datetime import datetime, timedelta
-from datetime import timezone as tz
+from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import phonenumbers
@@ -151,13 +150,11 @@ def message_can_be_faxed(
     if not ignore_time and message.timestamp < not_too_long_ago:
         return False
 
-    already_faxed = set(
-        [
-            m.original_id
-            for m in foirequest.messages
-            if not m.is_response and m.kind == MessageKind.FAX
-        ]
-    )
+    already_faxed = {
+        m.original_id
+        for m in foirequest.messages
+        if not m.is_response and m.kind == MessageKind.FAX
+    }
     if message.id in already_faxed:
         return False
 
@@ -237,7 +234,7 @@ def parse_fax_log(deliverystatus):
             try:
                 data[key] = datetime.fromisoformat(data[key].replace("Z", ""))
                 # Make datetimes timezone aware and set to UTC (as stored in DB)
-                data[key] = data[key].replace(tzinfo=tz.utc)
+                data[key] = data[key].replace(tzinfo=UTC)
             except (ValueError, KeyError):
                 data[key] = None
         return data

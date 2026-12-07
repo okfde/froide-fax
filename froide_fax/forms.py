@@ -24,8 +24,8 @@ class SignatureField(forms.CharField):
         try:
             image = value.split(",", 1)[1]
             image = base64.b64decode(image)
-        except ValueError:
-            raise forms.ValidationError("Bad format")
+        except ValueError as e:
+            raise forms.ValidationError("Bad format") from e
         return BytesIO(image)
 
 
@@ -38,7 +38,7 @@ class SignatureForm(forms.Form):
     def __init__(self, *args, **kwargs):
         self.user = kwargs.pop("user")
         signature_required = kwargs.pop("signature_required", False)
-        super(SignatureForm, self).__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)
         foirequests = FoiRequest.objects.filter(user=self.user)
         self.fields["foirequest"].queryset = foirequests
         signature = get_signature(self.user)
