@@ -1,7 +1,9 @@
+from datetime import timedelta
+
 from django.conf import settings
-from django.utils import translation
+from django.utils import timezone, translation
 from froide.celery import app as celery_app
-from froide.foirequest.models.message import FoiMessage
+from froide.foirequest.models.message import DeliveryStatus, FoiMessage, MessageKind
 
 from .utils import create_fax_message
 
@@ -42,3 +44,19 @@ def retry_fax_delivery(message_id):
         return
 
     message.resend()
+
+
+@celery_app.task
+def update_stale_faxes():
+    from froide_fax.fax import poll_message_status
+
+    # update fax status that are in a non-final states for longer than 3 hours
+    three_hours_ago = timezone.now() - timedelta(hours=3)
+    stale_faxes = FoiMessage.objects.filter(
+        kind=MessageKind.FAX, deliverystatus__last_update__lt=three_hours_ago
+    ).exclude(
+        deliverystatus__status__in=DeliveryStatus.FINAL_STATUS,
+    )
+
+    for fax in stale_faxes:
+        poll_message_status(fax)
