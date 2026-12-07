@@ -2,7 +2,6 @@ import base64
 
 from filingcabinet.pdf_utils import PDFProcessor
 from filingcabinet.utils import get_local_file
-
 from froide.foirequest.pdf_generator import LetterPDFGenerator
 
 from .utils import get_signature, parse_fax_log

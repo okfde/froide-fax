@@ -1,7 +1,6 @@
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import translation
-
 from froide.foirequest.models import FoiMessage
 
 from ...pdf_generator import FaxMessagePDFGenerator

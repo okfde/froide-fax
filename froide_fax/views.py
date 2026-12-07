@@ -89,8 +89,8 @@ def fax_status_callback(request: HttpRequest):
 
     try:
         fax_message = FoiMessage.objects.get(email_message_id=fax_id)
-    except FoiMessage.DoesNotExist:
-        raise ValueError(f"Could not find FOI message with id {fax_id}")
+    except FoiMessage.DoesNotExist as e:
+        raise ValueError(f"Could not find FOI message with id {fax_id}") from e
 
     result = update_faxmessage(fax_message, occurred_at, payload)
 

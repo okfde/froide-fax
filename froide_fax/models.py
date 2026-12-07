@@ -63,7 +63,7 @@ class Signature(models.Model):
             return None
         try:
             self.signature.open()
-        except IOError:
+        except OSError:
             # File was deleted, set field to None
             self.signature = None
             self.save()
