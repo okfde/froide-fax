@@ -3,7 +3,7 @@ name = "froide_fax"
 readme = "README.md"
 description = ""
 license = { file = "LICENSE" }
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "Framework :: Django",
@@ -11,12 +11,19 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Programming Language :: Python",
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.12",
   "Topic :: Utilities",
 ]
 version = "0.0.1"
-dependencies = ["django", "weasyprint", "phonenumbers", "pynacl", "requests", "pytz"]
+dependencies = [
+  "django",
+  "weasyprint",
+  "phonenumbers",
+  "pynacl",
+  "requests",
+  "pytz",
+  "froide",
+]
 
 [build-system]
 requires = ["setuptools"]
@@ -24,3 +31,25 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["froide_fax*"]
+
+[tool.pytest.ini_options]
+DJANGO_CONFIGURATION = "Test"
+DJANGO_SETTINGS_MODULE = "froide_fax.tests.settings"
+python_files = ["tests.py", "test_*.py", "*_tests.py"]
+testpaths = ["froide_fax"]
+addopts = ["--reuse-db"]
+markers = ["no_delivery_mock"]
+
+[tool.uv.sources]
+froide = { git = "https://github.com/okfde/froide.git", rev = "main" }
+
+[dependency-groups]
+dev = [
+  "pytest>=9.2.0",
+  "pytest-cov>=7.1.0",
+  "pytest-django>=4.14.0",
+  "pytest-factoryboy>=2.8.1",
+  "pytest-xdist>=3.8.0",
+  "ruff>=0.17.6",
+  "time-machine>=3.6.0",
+]
