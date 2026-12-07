@@ -28,6 +28,11 @@ from .utils import (
 
 logger = logging.getLogger(__name__)
 
+TELNYX_API_KEY = settings.TELNYX_API_KEY
+TELNYX_HEADERS = {
+    "Authorization": f"Bearer {TELNYX_API_KEY}",
+}
+
 
 class FaxFailedException(Exception):
     msg: str
@@ -75,7 +80,6 @@ def send_fax_telnyx(
     from_,
     media_url,
     connection_id,
-    api_key,
     quality="high",
 ) -> str:
     """this sends a single message through the telnyx fax gateway
@@ -89,12 +93,8 @@ def send_fax_telnyx(
         "quality": quality,  # choice of normal, high, very_high
     }
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-    }
-
     response = requests.post(
-        "https://api.telnyx.com/v2/faxes", headers=headers, data=data
+        "https://api.telnyx.com/v2/faxes", headers=TELNYX_HEADERS, data=data
     )
 
     try:
@@ -112,7 +112,6 @@ def send_fax(fax_number, media_url):
         from_=settings.TELNYX_FROM_NUMBER,
         media_url=media_url,
         connection_id=settings.TELNYX_APP_ID,
-        api_key=settings.TELNYX_API_KEY,
     )
 
 
@@ -153,8 +152,8 @@ def update_faxmessage(fax_message: FoiMessage, updated_at: datetime, data):
         "to": data["to"],
         "sid": data.get("id") or data.get("fax_id"),
         "status": status,
-        "num_pages": data.get("page_count", 0),
-        "duration": data.get("call_duration_secs", 0),
+        "num_pages": data.get("page_count"),
+        "duration": data.get("call_duration_secs"),
         "failure_reason": data.get("failure_reason"),
         "date_created": updated_at,
     }
@@ -190,6 +189,26 @@ def update_faxmessage(fax_message: FoiMessage, updated_at: datetime, data):
         )
 
     return True
+
+
+def poll_message_status(fax_message: FoiMessage):
+    now = timezone.now()
+
+    if not fax_message.email_message_id:
+        raise ValueError("Message is missing remote id, can't update status")
+
+    response = requests.get(
+        f"https://api.telnyx.com/v2/faxes/{fax_message.email_message_id}",
+        headers=TELNYX_HEADERS,
+    )
+
+    if response.status_code == 404:
+        raise ValueError("Fax does not exist on remote")
+
+    response.raise_for_status()
+    data = response.json()["data"]
+    if not update_faxmessage(fax_message, now, data):
+        raise ValueError("Could not update fax message")
 
 
 class FaxMessageHandler(MessageHandler):
