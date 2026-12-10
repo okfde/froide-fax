@@ -9,7 +9,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from froide.foirequest.message_handlers import MessageHandler
 from froide.foirequest.models import DeliveryStatus, FoiAttachment, FoiMessage
-from froide.foirequest.models.message import MessageKind
+from froide.foirequest.models.message import Delivery, MessageKind
 from froide.helper.widgets import BootstrapCheckboxInput
 from froide.problem.models import ProblemReport
 from requests.exceptions import HTTPError, JSONDecodeError
@@ -119,11 +119,11 @@ def update_faxmessage(fax_message: FoiMessage, updated_at: datetime, data):
     status = data["status"]
 
     if status == "failed":
-        status = DeliveryStatus.Delivery.STATUS_FAILED
+        status = Delivery.STATUS_FAILED
     elif status in ("queued", "media.processed", "sending"):
-        status = DeliveryStatus.Delivery.STATUS_SENDING
+        status = Delivery.STATUS_SENDING
     elif status == "delivered":
-        status = DeliveryStatus.Delivery.STATUS_SENT
+        status = Delivery.STATUS_SENT
     else:
         # again: we should not end up here. according to telnyx-docu those
         # are all possible stati
@@ -160,7 +160,7 @@ def update_faxmessage(fax_message: FoiMessage, updated_at: datetime, data):
     ds.log = create_fax_log(ds.log, fax_log_data)
     ds.save()
 
-    if status == DeliveryStatus.Delivery.STATUS_SENT:
+    if status == Delivery.STATUS_SENT:
         fax_message.timestamp = ds.last_update
         fax_message.save()
         ProblemReport.objects.find_and_resolve(
@@ -168,7 +168,7 @@ def update_faxmessage(fax_message: FoiMessage, updated_at: datetime, data):
         )
 
     failed = False
-    if status == DeliveryStatus.Delivery.STATUS_FAILED:
+    if status == Delivery.STATUS_FAILED:
         if ds.retry_count >= 3:
             failed = True
         else:
@@ -192,10 +192,11 @@ def update_faxmessage(fax_message: FoiMessage, updated_at: datetime, data):
 
 
 def poll_message_status(fax_message: FoiMessage):
+    fail_reason = ""
     now = timezone.now()
 
     if not fax_message.email_message_id:
-        raise ValueError("Message is missing remote id, can't update status")
+        fail_reason = "Message is missing remote id, can't update status"
 
     response = requests.get(
         f"https://api.telnyx.com/v2/faxes/{fax_message.email_message_id}",
@@ -203,12 +204,22 @@ def poll_message_status(fax_message: FoiMessage):
     )
 
     if response.status_code == 404:
-        raise ValueError("Fax does not exist on remote")
+        fail_reason = "Fax does not exist on remote"
+
+    if fail_reason:
+        DeliveryStatus.objects.update_or_create(
+            message=fax_message,
+            defaults={
+                "status": Delivery.STATUS_FAILED,
+                "last_update": now,
+                "log": fail_reason,
+            },
+        )
+        return
 
     response.raise_for_status()
     data = response.json()["data"]
-    if not update_faxmessage(fax_message, now, data):
-        raise ValueError("Could not update fax message")
+    update_faxmessage(fax_message, now, data)
 
 
 class FaxMessageHandler(MessageHandler):
@@ -226,14 +237,14 @@ class FaxMessageHandler(MessageHandler):
         ds, _created = DeliveryStatus.objects.update_or_create(
             message=fax_message,
             defaults={
-                "status": DeliveryStatus.Delivery.STATUS_SENDING,
+                "status": Delivery.STATUS_SENDING,
                 "last_update": timezone.now(),
             },
         )
         try:
             fax_id = send_fax(fax_number, media_url)
         except FaxFailedException as e:
-            ds.status = DeliveryStatus.Delivery.STATUS_FAILED
+            ds.status = Delivery.STATUS_FAILED
             ds.log = e.msg
             ds.save()
             return
