@@ -51,11 +51,15 @@ def update_stale_faxes():
     from froide_fax.fax import poll_message_status
 
     # update fax status that are in a non-final states for longer than 3 hours
+    # ignore old messages and ones without a remote id
     three_hours_ago = timezone.now() - timedelta(hours=3)
+    one_year_ago = timezone.now() - timedelta(days=365)
     stale_faxes = FoiMessage.objects.filter(
-        kind=MessageKind.FAX, deliverystatus__last_update__lt=three_hours_ago
+        kind=MessageKind.FAX,
+        timestamp__gt=one_year_ago,
+        deliverystatus__last_update__lt=three_hours_ago,
     ).exclude(
-        deliverystatus__status__in=DeliveryStatus.FINAL_STATUS,
+        deliverystatus__status__in=DeliveryStatus.FINAL_STATUS, email_message_id=""
     )
 
     for fax in stale_faxes:
