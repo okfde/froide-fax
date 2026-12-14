@@ -54,12 +54,14 @@ def update_stale_faxes():
     # ignore old messages and ones without a remote id
     three_hours_ago = timezone.now() - timedelta(hours=3)
     one_year_ago = timezone.now() - timedelta(days=365)
-    stale_faxes = FoiMessage.objects.filter(
-        kind=MessageKind.FAX,
-        timestamp__gt=one_year_ago,
-        deliverystatus__last_update__lt=three_hours_ago,
-    ).exclude(
-        deliverystatus__status__in=DeliveryStatus.FINAL_STATUS, email_message_id=""
+    stale_faxes = (
+        FoiMessage.objects.filter(
+            kind=MessageKind.FAX,
+            timestamp__gt=one_year_ago,
+            deliverystatus__last_update__lt=three_hours_ago,
+        )
+        .exclude(deliverystatus__status__in=DeliveryStatus.FINAL_STATUS)
+        .exclude(email_message_id="")
     )
 
     for fax in stale_faxes:
